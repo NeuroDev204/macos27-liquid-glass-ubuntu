@@ -422,6 +422,95 @@ test_zero_keyboard_mutations_in_profiles() {
   fi
 }
 
+test_snapshot_sanitizes_machine_noise() {
+  if [[ ! -f "$REPO_DIR/snapshot.sh" ]]; then
+    fail "test_snapshot_sanitizes_machine_noise" "snapshot.sh missing"
+    return
+  fi
+  local sb
+  sb="$(make_sandbox)"
+  trap 'rm -rf "$sb"' RETURN
+
+  mkdir -p "$sb/repo/lib" "$sb/repo/profiles/dconf" "$sb/repo/vendor/extensions"
+  cp "$REPO_DIR/lib/common.sh" "$sb/repo/lib/"
+  cp "$REPO_DIR/manifest.lock" "$sb/repo/"
+  cp "$REPO_DIR/snapshot.sh" "$sb/repo/"
+  chmod +x "$sb/repo/snapshot.sh"
+
+  HOME="$sb/home" FAKE_STATE_DIR="$sb/state" PATH="$sb/bin:$PATH" \
+    dconf write /org/gnome/desktop/background/picture-uri "'file://${sb}/home/Pictures/Wallpapers/MacTahoe-night.jpeg'"
+  HOME="$sb/home" FAKE_STATE_DIR="$sb/state" PATH="$sb/bin:$PATH" bash -c '
+    dconf write /org/gnome/shell/extensions/liquid-glass/detected-extra-menus "['"'"'tray_app_12000'"'"']"
+    dconf write /org/gnome/shell/extensions/liquid-glass/top-bar-style "'"'pill'"'"
+    dconf write /org/gnome/shell/extensions/isle/agents-announced "['"'"'claude'"'"']"
+    dconf write /org/gnome/shell/extensions/isle/voice-assistant "true"
+    dconf write /org/gnome/shell/extensions/isle/voice-provider "'"'agy'"'"
+    dconf write /org/gnome/shell/extensions/isle/voice-shortcut "['"'"'<Super>i'"'"']"
+    dconf write /org/gnome/shell/extensions/isle/island-clock "true"
+    dconf write /org/gnome/shell/extensions/dhruva/settings-defaults "'"'{\"blob\":1}'"'"
+    dconf write /org/gnome/shell/extensions/dhruva/quick-launch-accel-1 "['"'"'<Super>1'"'"']"
+    dconf write /org/gnome/shell/extensions/dhruva/hover-zoom "true"
+    dconf write /org/gnome/shell/extensions/kiwimenu/icon "10"
+    dconf write /org/gnome/shell/extensions/coverflowalttab/switcher-style "'"'Coverflow'"'"
+    dconf write /org/gnome/shell/extensions/just-perfection/animation "5"
+    dconf write /org/gnome/shell/extensions/blur-my-shell/overview/blur "true"
+    dconf write /org/gnome/shell/extensions/user-theme/name "'"'MacTahoe-Dark'"'"
+  '
+
+  if ! HOME="$sb/home" REPO_DIR="$sb/repo" STATE_DIR="$sb/state_dir" FAKE_STATE_DIR="$sb/state" \
+      DBUS_SESSION_BUS_ADDRESS="unix:path=/fake" PATH="$sb/bin:$PATH" \
+      bash "$sb/repo/snapshot.sh" >/dev/null; then
+    fail "test_snapshot_sanitizes_machine_noise" "snapshot.sh failed"
+    return
+  fi
+
+  if grep -rn "$sb/home" "$sb/repo/profiles/" >/dev/null 2>&1; then
+    fail "test_snapshot_sanitizes_machine_noise" "leaked raw HOME into profiles/"
+    return
+  fi
+
+  if grep -qx 'voice-assistant=false' "$sb/repo/profiles/dconf/isle.ini" \
+    && grep -qx 'voice-shortcut=@as \[\]' "$sb/repo/profiles/dconf/isle.ini" \
+    && grep -qx 'quick-launch-accel-1=@as \[\]' "$sb/repo/profiles/dconf/dhruva.ini" \
+    && ! grep -qE 'detected-extra-menus|agents-announced|voice-provider|settings-defaults' "$sb/repo/profiles/dconf/"*.ini \
+    && grep -q '{{HOME}}/Pictures/Wallpapers/MacTahoe-night.jpeg' "$sb/repo/profiles/desktop.conf"; then
+    pass "test_snapshot_sanitizes_machine_noise"
+  else
+    fail "test_snapshot_sanitizes_machine_noise" "sanitization rules did not hold"
+  fi
+}
+
+test_switch_blur_modes() {
+  if [[ ! -f "$REPO_DIR/switch-blur.sh" || ! -f "$REPO_DIR/install.sh" || ! -f "$REPO_DIR/verify.sh" ]]; then
+    fail "test_switch_blur_modes" "missing CLI script(s)"
+    return
+  fi
+  local sb
+  sb="$(make_sandbox)"
+  trap 'rm -rf "$sb"' RETURN
+
+  if HOME="$sb/home" STATE_DIR="$sb/state_dir" FAKE_STATE_DIR="$sb/state" \
+      DBUS_SESSION_BUS_ADDRESS="unix:path=/fake" PATH="$sb/bin:$PATH" \
+      bash "$REPO_DIR/switch-blur.sh" invalid >/dev/null 2>&1; then
+    fail "test_switch_blur_modes" "invalid mode did not exit non-zero"
+    return
+  fi
+
+  : > "$sb/state/ge.log"
+  HOME="$sb/home" STATE_DIR="$sb/state_dir" FAKE_STATE_DIR="$sb/state" \
+    DBUS_SESSION_BUS_ADDRESS="unix:path=/fake" PATH="$sb/bin:$PATH" \
+    bash "$REPO_DIR/switch-blur.sh" blur-my-shell >/dev/null
+
+  local l1 pb
+  l1="$(sed -n '1p' "$sb/state/ge.log")"
+  pb="$(HOME="$sb/home" FAKE_STATE_DIR="$sb/state" PATH="$sb/bin:$PATH" dconf read /org/gnome/shell/extensions/blur-my-shell/panel/blur)"
+  if [[ "$l1" == "disable liquid-glass@thinkingcoding1231.gmail.com" && "$pb" == "true" ]]; then
+    pass "test_switch_blur_modes"
+  else
+    fail "test_switch_blur_modes" "l1=[$l1] panel_blur=[$pb]"
+  fi
+}
+
 test_fail_fast_without_dbus
 test_no_sudo_reports_missing_deps
 test_manifest_and_vendor_checksums
@@ -432,6 +521,8 @@ test_vendored_extension_unpack_and_compile
 test_ptyxis_dynamic_uuid
 test_extension_denylist_preserves_third_party
 test_zero_keyboard_mutations_in_profiles
+test_snapshot_sanitizes_machine_noise
+test_switch_blur_modes
 
 printf '\nSummary: %d passed, %d failed\n' "$PASS_COUNT" "$FAIL_COUNT"
 [[ "$FAIL_COUNT" -eq 0 ]]
