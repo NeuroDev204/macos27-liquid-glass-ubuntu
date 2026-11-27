@@ -327,6 +327,101 @@ test_vendored_extension_unpack_and_compile() {
   fi
 }
 
+test_ptyxis_dynamic_uuid() {
+  if [[ ! -f "$REPO_DIR/lib/configure.sh" || ! -f "$REPO_DIR/profiles/ptyxis.conf" ]]; then
+    fail "test_ptyxis_dynamic_uuid" "lib/configure.sh or profiles/ptyxis.conf missing"
+    return
+  fi
+  local sb
+  sb="$(make_sandbox)"
+  trap 'rm -rf "$sb"' RETURN
+
+  # Target machine has a completely different random Ptyxis UUID
+  HOME="$sb/home" FAKE_STATE_DIR="$sb/state" PATH="$sb/bin:$PATH" bash -c '
+    dconf write /org/gnome/Ptyxis/profile-uuids "['"'"'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'"'"']"
+    dconf write /org/gnome/Ptyxis/default-profile-uuid "'"'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'"'"
+  '
+
+  HOME="$sb/home" STATE_DIR="$sb/state_dir" FAKE_STATE_DIR="$sb/state" \
+    DBUS_SESSION_BUS_ADDRESS="unix:path=/fake" PATH="$sb/bin:$PATH" \
+    bash -c 'source "'"$REPO_DIR"'/lib/common.sh"; source "'"$REPO_DIR"'/lib/configure.sh"; apply_ptyxis_profile' >/dev/null
+
+  local pal op fn style
+  pal="$(HOME="$sb/home" FAKE_STATE_DIR="$sb/state" PATH="$sb/bin:$PATH" dconf read /org/gnome/Ptyxis/Profiles/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/palette)"
+  op="$(HOME="$sb/home" FAKE_STATE_DIR="$sb/state" PATH="$sb/bin:$PATH" dconf read /org/gnome/Ptyxis/Profiles/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/opacity)"
+  fn="$(HOME="$sb/home" FAKE_STATE_DIR="$sb/state" PATH="$sb/bin:$PATH" dconf read /org/gnome/Ptyxis/font-name)"
+  style="$(HOME="$sb/home" FAKE_STATE_DIR="$sb/state" PATH="$sb/bin:$PATH" dconf read /org/gnome/Ptyxis/interface-style)"
+
+  if [[ "$pal" == "'dracula'" && "$op" == "0.78" && "$fn" == "'JetBrains Mono NL 12'" && "$style" == "'dark'" ]] \
+    && ! grep -q '2102745021aa47342adc95336af3ba29' "$sb/state/dconf_store.json"; then
+    pass "test_ptyxis_dynamic_uuid"
+  else
+    fail "test_ptyxis_dynamic_uuid" "pal=$pal op=$op fn=$fn style=$style"
+  fi
+}
+
+test_extension_denylist_preserves_third_party() {
+  if [[ ! -f "$REPO_DIR/lib/configure.sh" ]]; then
+    fail "test_extension_denylist_preserves_third_party" "lib/configure.sh missing"
+    return
+  fi
+  local sb
+  sb="$(make_sandbox)"
+  trap 'rm -rf "$sb"' RETURN
+
+  HOME="$sb/home" FAKE_STATE_DIR="$sb/state" PATH="$sb/bin:$PATH" bash -c '
+    dconf write /org/gnome/shell/enabled-extensions "['"'"'ubuntu-dock@ubuntu.com'"'"', '"'"'ding@rastersoft.com'"'"', '"'"'custom-user-ext@example.com'"'"', '"'"'tiling-assistant@ubuntu.com'"'"']"
+    dconf write /org/gnome/shell/favorite-apps "['"'"'firefox.desktop'"'"']"
+  '
+
+  HOME="$sb/home" STATE_DIR="$sb/state_dir" FAKE_STATE_DIR="$sb/state" \
+    DBUS_SESSION_BUS_ADDRESS="unix:path=/fake" PATH="$sb/bin:$PATH" \
+    bash -c 'source "'"$REPO_DIR"'/lib/common.sh"; source "'"$REPO_DIR"'/lib/configure.sh"; apply_extension_states' >/dev/null
+
+  local en dis fav
+  en="$(HOME="$sb/home" FAKE_STATE_DIR="$sb/state" PATH="$sb/bin:$PATH" dconf read /org/gnome/shell/enabled-extensions)"
+  dis="$(HOME="$sb/home" FAKE_STATE_DIR="$sb/state" PATH="$sb/bin:$PATH" dconf read /org/gnome/shell/disabled-extensions)"
+  fav="$(HOME="$sb/home" FAKE_STATE_DIR="$sb/state" PATH="$sb/bin:$PATH" dconf read /org/gnome/shell/favorite-apps)"
+
+  if [[ "$en" == *"custom-user-ext@example.com"* ]] \
+    && [[ "$en" == *"tiling-assistant@ubuntu.com"* ]] \
+    && [[ "$en" == *"liquid-glass@thinkingcoding1231.gmail.com"* ]] \
+    && [[ "$en" == *"isle@zickrian.github.io"* ]] \
+    && [[ "$en" == *"dhruva@narkagni"* ]] \
+    && [[ "$en" != *"ubuntu-dock@ubuntu.com"* ]] \
+    && [[ "$en" != *"ding@rastersoft.com"* ]] \
+    && [[ "$dis" == *"ubuntu-dock@ubuntu.com"* ]] \
+    && [[ "$dis" == *"ding@rastersoft.com"* ]] \
+    && [[ "$fav" == *"firefox.desktop"* ]]; then
+    pass "test_extension_denylist_preserves_third_party"
+  else
+    fail "test_extension_denylist_preserves_third_party" "en=[$en] dis=[$dis] fav=[$fav]"
+  fi
+}
+
+test_zero_keyboard_mutations_in_profiles() {
+  if [[ ! -f "$REPO_DIR/lib/configure.sh" || ! -f "$REPO_DIR/profiles/dconf/isle.ini" || ! -f "$REPO_DIR/profiles/dconf/dhruva.ini" ]]; then
+    fail "test_zero_keyboard_mutations_in_profiles" "configure.sh or profiles/dconf missing"
+    return
+  fi
+  if grep -rn '/home/neuro' "$REPO_DIR/lib/" "$REPO_DIR/profiles/" >/dev/null 2>&1; then
+    fail "test_zero_keyboard_mutations_in_profiles" "hardcoded /home/neuro found"
+    return
+  fi
+  if grep -rnE 'overlay-key|input-sources|wm/keybindings|wm\.keybindings|media-keys' "$REPO_DIR/lib/configure.sh" "$REPO_DIR/profiles/" >/dev/null 2>&1; then
+    fail "test_zero_keyboard_mutations_in_profiles" "forbidden keyboard/input keys found"
+    return
+  fi
+  if grep -qx 'voice-assistant=false' "$REPO_DIR/profiles/dconf/isle.ini" \
+    && grep -qx 'voice-shortcut=@as \[\]' "$REPO_DIR/profiles/dconf/isle.ini" \
+    && grep -qx 'quick-launch-accel-1=@as \[\]' "$REPO_DIR/profiles/dconf/dhruva.ini" \
+    && ! grep -qE 'detected-extra-menus|agents-announced|settings-defaults|focus-dnd-owned' "$REPO_DIR/profiles/dconf/"*.ini; then
+    pass "test_zero_keyboard_mutations_in_profiles"
+  else
+    fail "test_zero_keyboard_mutations_in_profiles" "profiles failed sanitization or hotkey/AI safety checks"
+  fi
+}
+
 test_fail_fast_without_dbus
 test_no_sudo_reports_missing_deps
 test_manifest_and_vendor_checksums
@@ -334,6 +429,9 @@ test_backup_clobber_protection
 test_surgical_restore_and_purge
 test_checksum_mismatch_aborts
 test_vendored_extension_unpack_and_compile
+test_ptyxis_dynamic_uuid
+test_extension_denylist_preserves_third_party
+test_zero_keyboard_mutations_in_profiles
 
 printf '\nSummary: %d passed, %d failed\n' "$PASS_COUNT" "$FAIL_COUNT"
 [[ "$FAIL_COUNT" -eq 0 ]]
