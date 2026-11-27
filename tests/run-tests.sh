@@ -156,9 +156,114 @@ test_manifest_and_vendor_checksums() {
   fi
 }
 
+test_backup_clobber_protection() {
+  if [[ ! -f "$REPO_DIR/lib/backup.sh" ]]; then
+    fail "test_backup_clobber_protection" "lib/backup.sh missing"
+    return
+  fi
+  local sb
+  sb="$(make_sandbox)"
+  trap 'rm -rf "$sb"' RETURN
+
+  # Seed stock gtk-theme=Yaru
+  HOME="$sb/home" FAKE_STATE_DIR="$sb/state" PATH="$sb/bin:$PATH" \
+    dconf write /org/gnome/desktop/interface/gtk-theme "'Yaru'"
+
+  HOME="$sb/home" STATE_DIR="$sb/state_dir" FAKE_STATE_DIR="$sb/state" \
+    DBUS_SESSION_BUS_ADDRESS="unix:path=/fake" PATH="$sb/bin:$PATH" \
+    bash -c 'source "'"$REPO_DIR"'/lib/common.sh"; source "'"$REPO_DIR"'/lib/backup.sh"; create_stock_backup'
+
+  # Mutate live value and run backup a second time
+  HOME="$sb/home" FAKE_STATE_DIR="$sb/state" PATH="$sb/bin:$PATH" \
+    dconf write /org/gnome/desktop/interface/gtk-theme "'MacTahoe-Dark'"
+
+  HOME="$sb/home" STATE_DIR="$sb/state_dir" FAKE_STATE_DIR="$sb/state" \
+    DBUS_SESSION_BUS_ADDRESS="unix:path=/fake" PATH="$sb/bin:$PATH" \
+    bash -c 'source "'"$REPO_DIR"'/lib/common.sh"; source "'"$REPO_DIR"'/lib/backup.sh"; create_stock_backup'
+
+  if grep -q "Yaru" "$sb/state_dir/backup/stock/keys-stock.json" \
+    && ! grep -q "MacTahoe-Dark" "$sb/state_dir/backup/stock/keys-stock.json"; then
+    pass "test_backup_clobber_protection"
+  else
+    fail "test_backup_clobber_protection" "stock backup was overwritten on second run"
+  fi
+}
+
+test_surgical_restore_and_purge() {
+  if [[ ! -f "$REPO_DIR/lib/backup.sh" || ! -f "$REPO_DIR/restore.sh" ]]; then
+    fail "test_surgical_restore_and_purge" "lib/backup.sh or restore.sh missing"
+    return
+  fi
+  local sb
+  sb="$(make_sandbox)"
+  trap 'rm -rf "$sb"' RETURN
+
+  # Stock state: gtk-theme='Yaru', button-layout is unset (schema default => null), Ptyxis UUID exists
+  HOME="$sb/home" FAKE_STATE_DIR="$sb/state" PATH="$sb/bin:$PATH" bash -c '
+    dconf write /org/gnome/desktop/interface/gtk-theme "'"'Yaru'"'"
+    dconf write /org/gnome/shell/enabled-extensions "['"'"'ubuntu-dock@ubuntu.com'"'"', '"'"'ding@rastersoft.com'"'"']"
+    dconf write /org/gnome/Ptyxis/profile-uuids "['"'"'11111111-2222-3333-4444-555555555555'"'"']"
+    dconf write /org/gnome/Ptyxis/Profiles/11111111-2222-3333-4444-555555555555/opacity "1.0"
+  '
+
+  HOME="$sb/home" STATE_DIR="$sb/state_dir" FAKE_STATE_DIR="$sb/state" \
+    DBUS_SESSION_BUS_ADDRESS="unix:path=/fake" PATH="$sb/bin:$PATH" \
+    bash -c 'source "'"$REPO_DIR"'/lib/common.sh"; source "'"$REPO_DIR"'/lib/backup.sh"; create_stock_backup'
+
+  # Simulate post-install state + post-install unrelated user edits
+  HOME="$sb/home" FAKE_STATE_DIR="$sb/state" PATH="$sb/bin:$PATH" bash -c '
+    dconf write /org/gnome/desktop/interface/gtk-theme "'"'MacTahoe-Dark'"'"
+    dconf write /org/gnome/desktop/wm/preferences/button-layout "'"'close,minimize,maximize:'"'"
+    dconf write /org/gnome/shell/favorite-apps "['"'"'post-install-app.desktop'"'"']"
+    dconf write /org/gnome/shell/keybindings/toggle-overview "['"'"'<Super>a'"'"']"
+    dconf write /org/gnome/Ptyxis/Profiles/11111111-2222-3333-4444-555555555555/opacity "0.78"
+  '
+  printf '/* dirty gtk4 */\n' > "$sb/home/.config/gtk-4.0/gtk.css"
+  printf 'file:///home/user/NewBookmark New\n' >> "$sb/home/.config/gtk-3.0/bookmarks"
+  mkdir -p "$sb/home/.themes/MacTahoe-Dark" "$sb/home/.local/share/fonts/JetBrainsMono" "$sb/state_dir/cache/foo"
+
+  # 1) Default restore preserves post-install favorite-apps, shell keybindings, gtk-3.0 bookmarks, resets default keys, keeps backup
+  HOME="$sb/home" STATE_DIR="$sb/state_dir" FAKE_STATE_DIR="$sb/state" \
+    DBUS_SESSION_BUS_ADDRESS="unix:path=/fake" PATH="$sb/bin:$PATH" \
+    bash "$REPO_DIR/restore.sh" >/dev/null
+
+  local gt bl fav kb ptyx_op
+  gt="$(HOME="$sb/home" FAKE_STATE_DIR="$sb/state" PATH="$sb/bin:$PATH" dconf read /org/gnome/desktop/interface/gtk-theme)"
+  bl="$(HOME="$sb/home" FAKE_STATE_DIR="$sb/state" PATH="$sb/bin:$PATH" dconf read /org/gnome/desktop/wm/preferences/button-layout)"
+  fav="$(HOME="$sb/home" FAKE_STATE_DIR="$sb/state" PATH="$sb/bin:$PATH" dconf read /org/gnome/shell/favorite-apps)"
+  kb="$(HOME="$sb/home" FAKE_STATE_DIR="$sb/state" PATH="$sb/bin:$PATH" dconf read /org/gnome/shell/keybindings/toggle-overview)"
+  ptyx_op="$(HOME="$sb/home" FAKE_STATE_DIR="$sb/state" PATH="$sb/bin:$PATH" dconf read /org/gnome/Ptyxis/Profiles/11111111-2222-3333-4444-555555555555/opacity)"
+
+  if [[ "$gt" != "'Yaru'" || -n "$bl" || "$fav" != *"post-install-app.desktop"* || "$kb" != *"<Super>a"* || "$ptyx_op" != "1.0" ]] \
+    || ! grep -q 'stock gtk4' "$sb/home/.config/gtk-4.0/gtk.css" \
+    || ! grep -q 'NewBookmark' "$sb/home/.config/gtk-3.0/bookmarks" \
+    || [[ ! -f "$sb/state_dir/backup/stock/marker.done" ]]; then
+    fail "test_surgical_restore_and_purge" "surgical restore mismatch: gt=$gt bl=[$bl] fav=$fav kb=$kb op=$ptyx_op"
+    return
+  fi
+
+  # 2) Purge removes assets, cache, and backup/stock, keeping Desktop and gtk-3.0 bookmarks
+  HOME="$sb/home" STATE_DIR="$sb/state_dir" FAKE_STATE_DIR="$sb/state" \
+    DBUS_SESSION_BUS_ADDRESS="unix:path=/fake" PATH="$sb/bin:$PATH" \
+    bash "$REPO_DIR/restore.sh" --purge >/dev/null
+
+  if [[ ! -e "$sb/home/.themes/MacTahoe-Dark" ]] \
+    && [[ ! -e "$sb/home/.local/share/fonts/JetBrainsMono" ]] \
+    && [[ ! -e "$sb/state_dir/cache" ]] \
+    && [[ ! -e "$sb/state_dir/backup/stock" ]] \
+    && [[ -f "$sb/home/Desktop/important.txt" ]] \
+    && grep -q 'NewBookmark' "$sb/home/.config/gtk-3.0/bookmarks"; then
+    pass "test_surgical_restore_and_purge"
+  else
+    fail "test_surgical_restore_and_purge" "--purge did not clean assets/cache/backup or damaged user files"
+  fi
+}
+
 test_fail_fast_without_dbus
 test_no_sudo_reports_missing_deps
 test_manifest_and_vendor_checksums
+test_backup_clobber_protection
+test_surgical_restore_and_purge
 
 printf '\nSummary: %d passed, %d failed\n' "$PASS_COUNT" "$FAIL_COUNT"
 [[ "$FAIL_COUNT" -eq 0 ]]
