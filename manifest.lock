@@ -1,0 +1,23 @@
+# Pinned upstream revisions & checksums for macOS 27 Liquid Glass (Ubuntu 26.04 / GNOME 50)
+# Verified working on Ubuntu 26.04.1 LTS (GNOME Shell 50.1, Wayland, x86_64)
+
+MACTAHOE_GTK_URL="https://github.com/vinceliuice/MacTahoe-gtk-theme.git"
+MACTAHOE_GTK_SHA="1e45e19f510edb8cde18fa84d6cd5319f60b086b"
+
+MACTAHOE_ICON_URL="https://github.com/vinceliuice/MacTahoe-icon-theme.git"
+MACTAHOE_ICON_SHA="839848b9a8a38a92a6936e30c4abe35cc6f2546d"
+
+WHITESUR_CURSORS_URL="https://github.com/vinceliuice/WhiteSur-cursors.git"
+WHITESUR_CURSORS_SHA="e190baf618ed95ee217d2fd45589bd309b37672b"
+
+LIQUID_GLASS_URL="https://github.com/ryohsuke1231/liquid-glass.git"
+LIQUID_GLASS_SHA="9ec82ed088104ef8d2a3a2a5d9101272a68e84b1"
+
+ISLE_VERSION="1.7.3"
+ISLE_GET_URL="https://raw.githubusercontent.com/zickrian/isle/v1.7.3/get.sh"
+
+INTER_URL="https://github.com/rsms/inter/releases/download/v4.1/Inter-4.1.zip"
+INTER_SHA256="9883fdd4a49d4fb66bd8177ba6625ef9a64aa45899767dde3d36aa425756b11e"
+
+JETBRAINS_MONO_URL="https://github.com/JetBrains/JetBrainsMono/releases/download/v2.304/JetBrainsMono-2.304.zip"
+JETBRAINS_MONO_SHA256="6f6376c6ed2960ea8a963cd7387ec9d76e3f629125bc33d1fdcd7eb7012f7bbf"

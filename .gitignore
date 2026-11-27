@@ -1,0 +1,8 @@
+# Runtime / local scratch (never commit)
+.superpowers/
+backup/
+cache/
+*.log
+*.tmp
+*.bak
+.DS_Store
