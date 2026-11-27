@@ -259,11 +259,81 @@ test_surgical_restore_and_purge() {
   fi
 }
 
+test_checksum_mismatch_aborts() {
+  if [[ ! -f "$REPO_DIR/lib/assets.sh" || ! -f "$REPO_DIR/lib/extensions.sh" ]]; then
+    fail "test_checksum_mismatch_aborts" "lib/assets.sh or lib/extensions.sh missing"
+    return
+  fi
+  local sb
+  sb="$(make_sandbox)"
+  trap 'rm -rf "$sb"' RETURN
+
+  printf 'corrupt-content' > "$sb/bad.zip"
+  cat > "$sb/bin/curl" <<EOF
+#!/usr/bin/env bash
+out=""
+while [[ \$# -gt 0 ]]; do
+  case "\$1" in
+    -o) out="\$2"; shift 2 ;;
+    *) shift ;;
+  esac
+done
+cp "$sb/bad.zip" "\$out"
+EOF
+  chmod +x "$sb/bin/curl"
+
+  # 1) download_verified must fail on wrong SHA-256
+  if HOME="$sb/home" STATE_DIR="$sb/state_dir" FAKE_STATE_DIR="$sb/state" PATH="$sb/bin:$PATH" \
+    bash -c 'source "'"$REPO_DIR"'/lib/common.sh"; source "'"$REPO_DIR"'/lib/assets.sh"; download_verified "https://example.invalid/x.zip" "0000000000000000000000000000000000000000000000000000000000000000" "'"$sb"'/out.zip"' >/dev/null 2>&1; then
+    fail "test_checksum_mismatch_aborts" "download_verified accepted mismatched checksum"
+    return
+  fi
+
+  # 2) verify_vendor_checksums must fail if a vendored zip is tampered
+  mkdir -p "$sb/fake_repo/vendor/extensions"
+  cp "$REPO_DIR/vendor/extensions/SHA256SUMS" "$sb/fake_repo/vendor/extensions/"
+  printf 'tampered' > "$sb/fake_repo/vendor/extensions/dhruva@narkagni.zip"
+  if HOME="$sb/home" REPO_DIR="$sb/fake_repo" STATE_DIR="$sb/state_dir" FAKE_STATE_DIR="$sb/state" PATH="$sb/bin:$PATH" \
+    bash -c 'source "'"$REPO_DIR"'/lib/common.sh"; source "'"$REPO_DIR"'/lib/extensions.sh"; verify_vendor_checksums' >/dev/null 2>&1; then
+    fail "test_checksum_mismatch_aborts" "verify_vendor_checksums accepted tampered zip"
+    return
+  fi
+
+  pass "test_checksum_mismatch_aborts"
+}
+
+test_vendored_extension_unpack_and_compile() {
+  if [[ ! -f "$REPO_DIR/lib/extensions.sh" ]]; then
+    fail "test_vendored_extension_unpack_and_compile" "lib/extensions.sh missing"
+    return
+  fi
+  local sb
+  sb="$(make_sandbox)"
+  trap 'rm -rf "$sb"' RETURN
+
+  if ! HOME="$sb/home" STATE_DIR="$sb/state_dir" FAKE_STATE_DIR="$sb/state" PATH="$sb/bin:$PATH" \
+    bash -c 'source "'"$REPO_DIR"'/lib/common.sh"; source "'"$REPO_DIR"'/lib/extensions.sh"; install_vendored_extensions' >/dev/null; then
+    fail "test_vendored_extension_unpack_and_compile" "install_vendored_extensions failed or invoked sudo"
+    return
+  fi
+
+  if [[ -f "$sb/home/.local/share/gnome-shell/extensions/dhruva@narkagni/schemas/gschemas.compiled" ]] \
+    && [[ -f "$sb/home/.local/share/gnome-shell/extensions/kiwimenu@kemma/schemas/gschemas.compiled" ]] \
+    && [[ -f "$sb/home/.local/share/gnome-shell/extensions/blur-my-shell@aunetx/schemas/gschemas.compiled" ]] \
+    && [[ ! -f "$sb/state/sudo.log" ]]; then
+    pass "test_vendored_extension_unpack_and_compile"
+  else
+    fail "test_vendored_extension_unpack_and_compile" "expected compiled schemas missing or sudo called"
+  fi
+}
+
 test_fail_fast_without_dbus
 test_no_sudo_reports_missing_deps
 test_manifest_and_vendor_checksums
 test_backup_clobber_protection
 test_surgical_restore_and_purge
+test_checksum_mismatch_aborts
+test_vendored_extension_unpack_and_compile
 
 printf '\nSummary: %d passed, %d failed\n' "$PASS_COUNT" "$FAIL_COUNT"
 [[ "$FAIL_COUNT" -eq 0 ]]
