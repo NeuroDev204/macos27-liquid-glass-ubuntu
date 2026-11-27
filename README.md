@@ -10,7 +10,7 @@ Bộ cài đặt tự động tái lập 100% giao diện **macOS 27 Liquid Glas
 ## 1. Cài đặt trên máy mới
 
 ```bash
-git clone <repo-url> macos27-liquid-glass-ubuntu
+git clone https://github.com/NeuroDev204/macos27-liquid-glass-ubuntu.git
 cd macos27-liquid-glass-ubuntu
 ./install.sh
 ```
