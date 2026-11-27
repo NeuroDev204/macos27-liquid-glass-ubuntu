@@ -58,5 +58,5 @@ Trình cài mặc định không đụng quyền hệ thống GDM. Nếu muốn 
 
 ```bash
 cd ~/.local/share/macos27-liquid-glass/cache/MacTahoe-gtk-theme
-sudo ./install.sh -l -c dark --gdm
+sudo ./tweaks.sh -g -c dark
 ```

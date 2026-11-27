@@ -3,7 +3,7 @@
 
 compile_extension_schemas() {
   local ext_path="$1"
-  if [[ -d "$ext_path/schemas" ]] && find "$ext_path/schemas" -maxdepth 1 -name '*.gschema.xml' | grep -q .; then
+  if [[ -d "$ext_path/schemas" && -n "$(find "$ext_path/schemas" -maxdepth 1 -name '*.gschema.xml' -print -quit)" ]]; then
     glib-compile-schemas "$ext_path/schemas"
   fi
 }
@@ -65,7 +65,8 @@ install_isle() {
     cur_ver="$("$HOME/.local/bin/isled" --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n1 || true)"
   fi
   if [[ "$cur_ver" == "$ISLE_VERSION" ]]; then
-    log_info "Isle v$ISLE_VERSION already installed."
+    log_info "Isle v$ISLE_VERSION already installed; ensuring isled.service is enabled."
+    systemctl --user enable --now isled.service >/dev/null 2>&1 || true
     return 0
   fi
 

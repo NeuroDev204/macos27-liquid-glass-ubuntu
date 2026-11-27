@@ -46,6 +46,8 @@ keys = [
     "/org/gnome/Ptyxis/interface-style",
     "/org/gnome/Ptyxis/font-name",
     "/org/gnome/Ptyxis/use-system-font",
+    "/org/gnome/Ptyxis/profile-uuids",
+    "/org/gnome/Ptyxis/default-profile-uuid",
 ]
 
 # Discover existing Ptyxis profile UUIDs dynamically
@@ -61,7 +63,9 @@ if raw_list:
         pass
 raw_def = dconf_read("/org/gnome/Ptyxis/default-profile-uuid")
 if raw_def:
-    uuids.add(raw_def.strip().strip("'\""))
+    clean_def = raw_def.strip().strip("'\"")
+    if clean_def:
+        uuids.add(clean_def)
 
 for u in sorted(uuids):
     keys.append(f"/org/gnome/Ptyxis/Profiles/{u}/palette")
@@ -108,6 +112,7 @@ restore_stock_backup() {
   for ext in "${MANAGED_EXTENSIONS[@]}"; do
     gnome-extensions disable "$ext" >/dev/null 2>&1 || true
   done
+  systemctl --user disable --now isled.service >/dev/null 2>&1 || true
 
   python3 - "$STOCK_BACKUP_DIR/keys-stock.json" <<'PY'
 import json, subprocess, sys
@@ -119,12 +124,6 @@ for key, val in snapshot.items():
     else:
         subprocess.run(["dconf", "write", key, str(val)], check=True)
 PY
-
-  if [[ -f "$STOCK_BACKUP_DIR/enabled-extensions.txt" ]]; then
-    while IFS= read -r ext; do
-      [[ -n "$ext" ]] && gnome-extensions enable "$ext" >/dev/null 2>&1 || true
-    done < "$STOCK_BACKUP_DIR/enabled-extensions.txt"
-  fi
 
   # Restore only ~/.config/gtk-4.0/ (leave ~/.config/gtk-3.0/bookmarks untouched)
   rm -rf "$HOME/.config/gtk-4.0"

@@ -133,11 +133,11 @@ install_fonts() {
     ! -path '*/webfonts/*' -exec cp -f {} "$FONT_DIR/JetBrainsMono/" \;
   rm -rf "$tmp_dir"
 
-  if ! find "$FONT_DIR/Inter" -maxdepth 1 -name '*.ttf' | grep -q .; then
+  if [[ -z "$(find "$FONT_DIR/Inter" -maxdepth 1 -name '*.ttf' -print -quit)" ]]; then
     log_err "No Inter .ttf fonts extracted."
     return 1
   fi
-  if ! find "$FONT_DIR/JetBrainsMono" -maxdepth 1 -name 'JetBrainsMonoNL-*.ttf' | grep -q .; then
+  if [[ -z "$(find "$FONT_DIR/JetBrainsMono" -maxdepth 1 -name 'JetBrainsMonoNL-*.ttf' -print -quit)" ]]; then
     log_err "No JetBrains Mono NL .ttf fonts extracted."
     return 1
   fi

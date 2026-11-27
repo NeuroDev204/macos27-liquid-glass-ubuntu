@@ -81,26 +81,33 @@ PY
 
 case "$ptyxis_check_out" in
   OK:*)     ok "ptyxis profile palette/opacity (${ptyxis_check_out#OK:})" ;;
-  NO_UUIDS) log_info "Ptyxis has no profile UUIDs yet (skipped per-profile check)." ;;
+  NO_UUIDS) fail "ptyxis profile palette/opacity" "no profile UUIDs configured" ;;
   *)        fail "ptyxis profile palette/opacity" "${ptyxis_check_out#BAD:}" ;;
 esac
 
 # 3. Active extensions & conflict denylist
-enabled_list="$(gnome-extensions list --enabled 2>/dev/null || true)"
-for ext in "${ACTIVE_EXTENSIONS[@]}"; do
-  if grep -qx "$ext" <<< "$enabled_list"; then
-    ok "extension enabled: $ext"
-  else
-    fail "extension enabled: $ext" "not active (Log Out -> Log In if freshly installed)"
-  fi
-done
+if ! active_list="$(gnome-extensions list --active 2>/dev/null)" || ! enabled_list="$(gnome-extensions list --enabled 2>/dev/null)"; then
+  fail "gnome-extensions query" "failed to reach GNOME Shell (ensure desktop session is active)"
+  active_list=""
+  enabled_list=""
+else
+  for ext in "${ACTIVE_EXTENSIONS[@]}"; do
+    if grep -qx "$ext" <<< "$active_list"; then
+      ok "extension active: $ext"
+    else
+      fail "extension active: $ext" "not active (Log Out -> Log In if freshly installed)"
+    fi
+  done
 
-for ext in "${CONFLICT_DENYLIST[@]}"; do
-  if grep -qx "$ext" <<< "$enabled_list"; then
-    fail "conflict disabled: $ext" "still enabled"
-  fi
-done
-ok "conflict denylist clean"
+  conflict_found="false"
+  for ext in "${CONFLICT_DENYLIST[@]}"; do
+    if grep -qx "$ext" <<< "$enabled_list"; then
+      fail "conflict disabled: $ext" "still enabled"
+      conflict_found="true"
+    fi
+  done
+  [[ "$conflict_found" == "false" ]] && ok "conflict denylist clean"
+fi
 
 # 4. Split-surface blur zero overlap
 ov_blur="$(dconf read /org/gnome/shell/extensions/blur-my-shell/overview/blur 2>/dev/null || true)"
@@ -128,29 +135,36 @@ else
   fail "isled daemon" "not running (check: systemctl --user status isled.service)"
 fi
 
-# 6. Keyboard & IME guard (byte-identical to stock backup if present)
+# 6. Keyboard & IME guard (byte-identical to stock backup if present; ignores dynamic mru-sources)
 if [[ -d "$STOCK_BACKUP_DIR/keyboard-guard" ]]; then
   kb_ok="true"
   for p in "${KEYBOARD_GUARD_PATHS[@]}"; do
     fname="$(dconf_path_to_filename "$p").ini"
     ref="$STOCK_BACKUP_DIR/keyboard-guard/$fname"
     if [[ -f "$ref" ]]; then
-      if ! diff -q "$ref" <(dconf dump "$p") >/dev/null 2>&1; then
-        fail "keyboard-guard: $p" "differs from stock backup"
-        kb_ok="false"
+      if [[ "$p" == "/org/gnome/desktop/input-sources/" ]]; then
+        if ! diff -q <(grep -v '^mru-sources=' "$ref") <(dconf dump "$p" | grep -v '^mru-sources=') >/dev/null 2>&1; then
+          fail "keyboard-guard: $p" "differs from stock backup"
+          kb_ok="false"
+        fi
+      else
+        if ! diff -q "$ref" <(dconf dump "$p") >/dev/null 2>&1; then
+          fail "keyboard-guard: $p" "differs from stock backup"
+          kb_ok="false"
+        fi
       fi
     fi
   done
-  [[ "$kb_ok" == "true" ]] && ok "keyboard-guard 4/4 byte-identical to stock"
+  [[ "$kb_ok" == "true" ]] && ok "keyboard-guard 4/4 identical to stock"
 else
   log_info "No stock keyboard-guard baseline at $STOCK_BACKUP_DIR (skipped diff check)."
 fi
 
-# 7. Recent GNOME Shell JS errors from managed extensions (last 2 minutes)
+# 7. Recent GNOME Shell JS errors from managed extensions (last 10 minutes, including stack traces)
 if command -v journalctl >/dev/null 2>&1; then
   managed_pattern="liquid-glass|isle@|dhruva|kiwimenu|CoverflowAltTab|just-perfection|blur-my-shell|user-theme"
-  js_errs="$(journalctl --user _COMM=gnome-shell --since "2 minutes ago" --no-pager 2>/dev/null \
-    | grep -E 'JS ERROR' | grep -E "$managed_pattern" || true)"
+  js_errs="$(journalctl --user _COMM=gnome-shell --since "10 minutes ago" --no-pager 2>/dev/null \
+    | grep -A 6 -E 'JS ERROR' | grep -E "$managed_pattern" || true)"
   if [[ -z "$js_errs" ]]; then
     ok "zero recent GNOME Shell JS errors in managed extensions"
   else

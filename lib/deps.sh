@@ -48,14 +48,15 @@ apt_pkg_for_cmd() {
     glib-compile-schemas) printf 'libglib2.0-bin' ;;
     fc-cache)             printf 'fontconfig' ;;
     sha256sum)            printf 'coreutils' ;;
-    gnome-extensions)     printf 'gnome-shell-common' ;;
+    gnome-extensions)     printf 'gnome-shell' ;;
+    gtk-update-icon-cache) printf 'gtk-update-icon-cache' ;;
     *)                    printf '%s' "$1" ;;
   esac
 }
 
 ensure_system_deps() {
   local no_sudo_flag="${1:-false}"
-  local required_cmds=(git curl unzip xz tar python3 dconf gsettings glib-compile-schemas fc-cache sha256sum gnome-extensions)
+  local required_cmds=(git curl unzip xz tar python3 dconf gsettings glib-compile-schemas fc-cache sha256sum gnome-extensions gtk-update-icon-cache)
   local missing_cmds=()
   local missing_pkgs=()
   local cmd pkg seen

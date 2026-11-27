@@ -68,7 +68,7 @@ apply_ptyxis_profile() {
 
   log_info "Applying Ptyxis terminal profile (JetBrains Mono NL 12, dracula, opacity 0.78) to all target UUIDs..."
   python3 - "$ptyxis_conf" <<'PY'
-import ast, subprocess, sys
+import ast, subprocess, sys, uuid
 
 conf_path = sys.argv[1]
 top_keys = {}
@@ -113,6 +113,12 @@ if raw_list:
 raw_def = dconf_read("/org/gnome/Ptyxis/default-profile-uuid").strip().strip("'\"")
 if raw_def and raw_def not in uuids:
     uuids.append(raw_def)
+
+if not uuids:
+    new_uuid = uuid.uuid4().hex
+    subprocess.run(["dconf", "write", "/org/gnome/Ptyxis/profile-uuids", f"['{new_uuid}']"], check=True)
+    subprocess.run(["dconf", "write", "/org/gnome/Ptyxis/default-profile-uuid", f"'{new_uuid}'"], check=True)
+    uuids = [new_uuid]
 
 for u in uuids:
     for k, v in profile_keys.items():
@@ -167,6 +173,7 @@ print(fmt(next_dis))
 PY
 )"
 
+  dconf write /org/gnome/shell/disable-user-extensions false
   dconf write /org/gnome/shell/disabled-extensions "$(printf '%s\n' "$new_lists" | sed -n '2p')"
   dconf write /org/gnome/shell/enabled-extensions "$(printf '%s\n' "$new_lists" | sed -n '1p')"
 }

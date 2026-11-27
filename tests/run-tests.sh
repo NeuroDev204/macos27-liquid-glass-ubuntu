@@ -25,6 +25,11 @@ EOF
 #!/usr/bin/env bash
 printf 'fc-cache %s\n' "$*" >> "${FAKE_STATE_DIR:?}/fc_cache.log"
 EOF
+  cat > "$tmp/bin/systemctl" <<'EOF'
+#!/usr/bin/env bash
+printf 'systemctl %s\n' "$*" >> "${FAKE_STATE_DIR:?}/systemctl.log"
+exit 0
+EOF
   cat > "$tmp/bin/gnome-extensions" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -360,6 +365,28 @@ test_ptyxis_dynamic_uuid() {
   fi
 }
 
+test_ptyxis_fresh_empty_uuids() {
+  local sb
+  sb="$(make_sandbox)"
+  trap 'rm -rf "$sb"' RETURN
+
+  # Fresh Ubuntu 26.04 SSH account where Ptyxis has never been launched (no profile-uuids yet)
+  HOME="$sb/home" STATE_DIR="$sb/state_dir" FAKE_STATE_DIR="$sb/state" \
+    DBUS_SESSION_BUS_ADDRESS="unix:path=/fake" PATH="$sb/bin:$PATH" \
+    bash -c 'source "'"$REPO_DIR"'/lib/common.sh"; source "'"$REPO_DIR"'/lib/configure.sh"; apply_ptyxis_profile' >/dev/null
+
+  local def_u pal op
+  def_u="$(HOME="$sb/home" FAKE_STATE_DIR="$sb/state" PATH="$sb/bin:$PATH" dconf read /org/gnome/Ptyxis/default-profile-uuid | tr -d "'\"")"
+  pal="$(HOME="$sb/home" FAKE_STATE_DIR="$sb/state" PATH="$sb/bin:$PATH" dconf read "/org/gnome/Ptyxis/Profiles/${def_u}/palette")"
+  op="$(HOME="$sb/home" FAKE_STATE_DIR="$sb/state" PATH="$sb/bin:$PATH" dconf read "/org/gnome/Ptyxis/Profiles/${def_u}/opacity")"
+
+  if [[ -n "$def_u" && "$pal" == "'dracula'" && "$op" == "0.78" ]]; then
+    pass "test_ptyxis_fresh_empty_uuids"
+  else
+    fail "test_ptyxis_fresh_empty_uuids" "def_u=[$def_u] pal=[$pal] op=[$op]"
+  fi
+}
+
 test_extension_denylist_preserves_third_party() {
   if [[ ! -f "$REPO_DIR/lib/configure.sh" ]]; then
     fail "test_extension_denylist_preserves_third_party" "lib/configure.sh missing"
@@ -519,6 +546,7 @@ test_surgical_restore_and_purge
 test_checksum_mismatch_aborts
 test_vendored_extension_unpack_and_compile
 test_ptyxis_dynamic_uuid
+test_ptyxis_fresh_empty_uuids
 test_extension_denylist_preserves_third_party
 test_zero_keyboard_mutations_in_profiles
 test_snapshot_sanitizes_machine_noise
